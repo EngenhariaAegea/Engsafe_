@@ -495,7 +495,6 @@ tbody tr:hover{background:var(--card2)}
 .card-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .chart-wrap{height:clamp(240px,30vh,380px)}
 .grid2{grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))}
-.form-card{max-width:1180px}
 thead th{background:rgba(0,40,200,.28)}
 .btn-primary,.btn-pdf{background:var(--grad-btn);color:#fff;border:1px solid rgba(150,200,255,.35)}
 .btn-primary:hover,.btn-pdf:hover{background:var(--grad-btn);filter:brightness(1.15)}
@@ -541,6 +540,29 @@ thead th{background:rgba(0,40,200,.28)}
   .linha .prazo{order:2}
   .linha .data{display:none}
 }
+
+/* ── Expansão total: tudo usa a largura disponível ── */
+.main,.page,.form-card,.card,.tbl-wrap,.banner{max-width:none}
+.banner .page-sub{max-width:none}
+.search-wrap{flex:1}.topbar-left{flex:1;min-width:0}
+.search-input{width:100%;max-width:720px}
+.topbar-right{margin-left:16px}
+#emp-cards{grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))!important}
+.modal{max-width:clamp(620px,58vw,1040px)}
+#page-relatorios .card>div>.field{flex:1 1 150px}
+#page-relatorios .card>div>.field input,#page-relatorios .card>div>.field select{width:100%}
+@media(min-width:769px){
+  .form-card{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px 16px}
+  .form-card>.grid2f{display:contents}
+  .form-card .field{grid-column:span 3;margin:0!important}
+  .form-card .field:has(.media-btns),.form-card>div:last-child,.form-card .field:has(#a_desc){grid-column:1/-1}
+  .form-card textarea{min-height:clamp(110px,16vh,200px)}
+}
+@media(min-width:1200px){
+  .form-card .field:has(#n_tit),.form-card .field:has(#a_tit){grid-column:span 4}
+  .form-card .field:has(#n_emp),.form-card .field:has(#n_fren),.form-card .field:has(#n_tec),.form-card .field:has(#n_fisc),.form-card .field:has(#n_encar),.form-card .field:has(#n_crit),.form-card .field:has(#n_st),.form-card .field:has(#a_tipo){grid-column:span 2}
+}
+@media(max-width:768px){.search-input{max-width:none}.modal{max-width:100%}.topbar-right{margin-left:0}}
 
 /* ── AUTENTICAÇÃO E PERFIS ── */
 body.auth-locked>.sidebar,body.auth-locked>.main,body.auth-locked>.bottom-nav{visibility:hidden}
