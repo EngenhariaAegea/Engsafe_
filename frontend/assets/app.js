@@ -37,28 +37,165 @@ function authHeaders(contentType='application/json',prefer){
   if(contentType)h['Content-Type']=contentType;if(prefer)h.Prefer=prefer;return h;
 }
 async function storageSignedUrl(bucket,path){
+  await ensureFreshSession();
   const r=await fetch(`${SB_URL}/storage/v1/object/sign/${bucket}/${path}`,{method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:900})});
   const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.message||'Falha ao autorizar anexo');
   const signed=data.signedURL||data.signedUrl;return signed?.startsWith('http')?signed:`${SB_URL}/storage/v1${signed}`;
 }
-function saveSession(session){AUTH_SESSION=session||null;if(session)localStorage.setItem(AUTH_SESSION_KEY,JSON.stringify(session));else localStorage.removeItem(AUTH_SESSION_KEY);}
-function showAuthMessage(msg,type='err'){const box=el('auth-message');box.textContent=msg;box.className=`auth-msg show ${type}`;}
-function showAuthTab(tab){el('login-form').style.display=tab==='login'?'block':'none';el('signup-form').style.display=tab==='signup'?'block':'none';el('tab-login').classList.toggle('active',tab==='login');el('tab-signup').classList.toggle('active',tab==='signup');el('auth-message').className='auth-msg';}
-function showPending(profile){el('auth-forms').style.display='none';el('auth-pending').style.display='block';const rejected=profile?.status_acesso==='rejeitado',inactive=profile?.ativo===false;el('pending-title').textContent=rejected?'Acesso não aprovado':inactive?'Acesso bloqueado':'Aguardando aprovação';el('pending-text').textContent=rejected?'Sua solicitação foi recusada. Procure a administradora do EngSafe.':inactive?'Seu acesso está inativo. Procure a administradora do EngSafe.':'Sua solicitação foi recebida e aguarda liberação da administradora.';}
-
-async function authRequest(path,options={}){
-  const res=await fetch(`${SB_URL}/auth/v1${path}`,{...options,headers:{apikey:SB_KEY,'Content-Type':'application/json',...(options.headers||{})}});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.msg||data.error_description||data.message||data.error||`Falha de autenticação (${res.status})`);return data;
+function saveSession(session){
+  if(session&&!session.expires_at&&session.expires_in)session.expires_at=Math.floor(Date.now()/1000)+Number(session.expires_in);
+  AUTH_SESSION=session||null;
+  if(session)localStorage.setItem(AUTH_SESSION_KEY,JSON.stringify(session));else localStorage.removeItem(AUTH_SESSION_KEY);
 }
-async function loginEngsafe(event){event.preventDefault();const btn=el('login-btn');btn.disabled=true;btn.textContent='Entrando...';try{const data=await authRequest('/token?grant_type=password',{method:'POST',body:JSON.stringify({email:el('login-email').value.trim().toLowerCase(),password:el('login-password').value})});saveSession(data);await iniciarSessao();}catch(e){showAuthMessage(e.message);}finally{btn.disabled=false;btn.textContent='Entrar';}}
-async function solicitarAcesso(event){event.preventDefault();const btn=el('signup-btn');btn.disabled=true;btn.textContent='Enviando...';try{const data=await authRequest('/signup',{method:'POST',body:JSON.stringify({email:el('signup-email').value.trim().toLowerCase(),password:el('signup-password').value,data:{nome:el('signup-name').value.trim()}})});if(data.access_token){saveSession(data);await iniciarSessao();}else{showAuthMessage('Solicitação enviada. Confirme o e-mail corporativo e depois aguarde a aprovação da administradora.','ok');el('signup-form').reset();}}catch(e){showAuthMessage(e.message);}finally{btn.disabled=false;btn.textContent='Enviar solicitação';}}
-async function recuperarSenha(){const email=(el('login-email').value||'').trim().toLowerCase();if(!email){showAuthMessage('Informe seu e-mail corporativo no campo acima.');return;}try{await authRequest('/recover',{method:'POST',body:JSON.stringify({email,redirect_to:location.href.split('#')[0]})});showAuthMessage('Se o e-mail estiver cadastrado, você receberá as instruções de recuperação.','ok');}catch(e){showAuthMessage(e.message);}}
+function showAuthMessage(msg,type='err',html=false){
+  el('auth-forms').style.display='block';el('auth-pending').style.display='none';
+  const box=el('auth-message');if(html)box.innerHTML=msg;else box.textContent=msg;box.className=`auth-msg show ${type}`;
+}
+function showAuthTab(tab){
+  ['login','signup','recovery'].forEach(t=>{const f=el(`${t}-form`);if(f)f.style.display=t===tab?'block':'none';});
+  el('tab-login').classList.toggle('active',tab==='login');el('tab-signup').classList.toggle('active',tab==='signup');
+  el('auth-message').className='auth-msg';
+}
+function showPending(profile){el('auth-forms').style.display='none';el('auth-pending').style.display='block';const rejected=profile?.status_acesso==='rejeitado',inactive=profile?.ativo===false;el('pending-title').textContent=rejected?'Acesso não aprovado':inactive?'Acesso bloqueado':'Aguardando aprovação';el('pending-text').textContent=rejected?'Sua solicitação foi recusada. Procure a administradora do EngSafe.':inactive?'Seu acesso está inativo. Procure a administradora do EngSafe.':'Sua solicitação foi recebida e aguarda liberação da administradora. Depois da aprovação, clique em "Verificar novamente".';}
+
+// Traduz os erros mais comuns do Supabase Auth para mensagens claras.
+const AUTH_ERRORS={
+  email_not_confirmed:'Seu e-mail ainda não foi confirmado. Abra o link enviado pelo EngSafe ou peça um novo e-mail de confirmação abaixo.',
+  invalid_credentials:'E-mail ou senha incorretos.',
+  user_already_exists:'Este e-mail já solicitou acesso. Use a aba Entrar ou "Esqueci minha senha".',
+  email_exists:'Este e-mail já solicitou acesso. Use a aba Entrar ou "Esqueci minha senha".',
+  over_email_send_rate_limit:'Limite de envio de e-mails atingido. Aguarde alguns minutos e tente novamente.',
+  over_request_rate_limit:'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
+  weak_password:'Senha fraca. Use ao menos 8 caracteres combinando letras e números.',
+  otp_expired:'O link do e-mail expirou ou já foi utilizado. Tente entrar; se o e-mail não estiver confirmado, peça um novo link.',
+  same_password:'A nova senha precisa ser diferente da anterior.'
+};
+async function authRequest(path,options={}){
+  const res=await fetch(`${SB_URL}/auth/v1${path}`,{...options,headers:{apikey:SB_KEY,'Content-Type':'application/json',...(options.headers||{})}});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){
+    let code=data.error_code||data.code||'';
+    const raw=data.msg||data.error_description||data.message||data.error||'';
+    if(!code&&/email not confirmed/i.test(raw))code='email_not_confirmed';
+    if(!code&&/invalid login credentials/i.test(raw))code='invalid_credentials';
+    const err=new Error(AUTH_ERRORS[code]||raw||`Falha de autenticação (${res.status})`);err.code=code;err.status=res.status;throw err;
+  }
+  return data;
+}
+const appUrl=()=>location.origin+location.pathname;
+async function loginEngsafe(event){
+  event.preventDefault();const btn=el('login-btn');btn.disabled=true;btn.textContent='Entrando...';
+  const email=el('login-email').value.trim().toLowerCase();
+  try{
+    const data=await authRequest('/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password:el('login-password').value})});
+    saveSession(data);await iniciarSessao();
+  }catch(e){
+    if(e.code==='email_not_confirmed')showAuthMessage(`${escapeHtml(e.message)}<br><button type="button" class="auth-link" onclick="reenviarConfirmacao()">Reenviar e-mail de confirmação</button>`,'err',true);
+    else showAuthMessage(e.message);
+  }finally{btn.disabled=false;btn.textContent='Entrar';}
+}
+async function reenviarConfirmacao(){
+  const email=(el('login-email').value||'').trim().toLowerCase();
+  if(!email){showAuthMessage('Informe seu e-mail corporativo no campo acima.');return;}
+  try{
+    await authRequest(`/resend?redirect_to=${encodeURIComponent(appUrl())}`,{method:'POST',body:JSON.stringify({type:'signup',email})});
+    showAuthMessage('Novo e-mail de confirmação enviado. Verifique também a caixa de spam/quarentena.','ok');
+  }catch(e){showAuthMessage(e.message);}
+}
+async function solicitarAcesso(event){
+  event.preventDefault();const btn=el('signup-btn');btn.disabled=true;btn.textContent='Enviando...';
+  try{
+    const data=await authRequest(`/signup?redirect_to=${encodeURIComponent(appUrl())}`,{method:'POST',body:JSON.stringify({email:el('signup-email').value.trim().toLowerCase(),password:el('signup-password').value,data:{nome:el('signup-name').value.trim()}})});
+    if(data.access_token){saveSession(data);await iniciarSessao();}
+    else{
+      // Com confirmação de e-mail ativa, o Supabase devolve o usuário sem sessão.
+      // Se "identities" vier vazio, o e-mail já estava cadastrado.
+      if(Array.isArray(data.identities)&&data.identities.length===0)showAuthMessage(AUTH_ERRORS.user_already_exists);
+      else showAuthMessage('Solicitação enviada. Confirme o e-mail corporativo pelo link recebido e aguarde a aprovação da administradora.','ok');
+      el('signup-form').reset();showAuthTab('login');el('auth-message').className='auth-msg show ok';
+    }
+  }catch(e){showAuthMessage(e.message);}finally{btn.disabled=false;btn.textContent='Enviar solicitação';}
+}
+async function recuperarSenha(){
+  const email=(el('login-email').value||'').trim().toLowerCase();
+  if(!email){showAuthMessage('Informe seu e-mail corporativo no campo acima.');return;}
+  try{
+    await authRequest(`/recover?redirect_to=${encodeURIComponent(appUrl())}`,{method:'POST',body:JSON.stringify({email})});
+    showAuthMessage('Se o e-mail estiver cadastrado, você receberá as instruções de recuperação.','ok');
+  }catch(e){showAuthMessage(e.message);}
+}
+async function definirNovaSenha(event){
+  event.preventDefault();const btn=el('recovery-btn');
+  const senha=el('recovery-password').value,conf=el('recovery-password2').value;
+  if(senha!==conf){showAuthMessage('As senhas não conferem.');return;}
+  btn.disabled=true;btn.textContent='Salvando...';
+  try{
+    await ensureFreshSession();
+    await authRequest('/user',{method:'PUT',headers:{Authorization:`Bearer ${AUTH_SESSION?.access_token}`},body:JSON.stringify({password:senha})});
+    el('recovery-form').reset();showAuthTab('login');
+    await iniciarSessao();
+  }catch(e){showAuthMessage(e.message);}finally{btn.disabled=false;btn.textContent='Salvar nova senha';}
+}
 async function logoutEngsafe(){try{if(AUTH_SESSION?.access_token)await authRequest('/logout',{method:'POST',headers:{Authorization:`Bearer ${AUTH_SESSION.access_token}`}});}catch(e){}saveSession(null);AUTH_USER=null;AUTH_PROFILE=null;location.reload();}
-async function refreshSession(){if(!AUTH_SESSION?.refresh_token)return false;try{const data=await authRequest('/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:AUTH_SESSION.refresh_token})});saveSession(data);return true;}catch(e){return false;}}
-function sessionFromHash(){const p=new URLSearchParams(location.hash.slice(1));if(!p.get('access_token'))return null;const s={access_token:p.get('access_token'),refresh_token:p.get('refresh_token'),expires_in:Number(p.get('expires_in')||3600),token_type:'bearer'};history.replaceState(null,'',location.pathname+location.search);return s;}
-async function getAuthenticatedUser(){let res=await fetch(`${SB_URL}/auth/v1/user`,{headers:authHeaders(null)});if(res.status===401&&await refreshSession())res=await fetch(`${SB_URL}/auth/v1/user`,{headers:authHeaders(null)});if(!res.ok)throw new Error('Sessão expirada. Entre novamente.');return res.json();}
-async function iniciarSessao(){try{AUTH_USER=await getAuthenticatedUser();const rows=await sbGet('usuarios',`id=eq.${encodeURIComponent(AUTH_USER.id)}&select=*`);AUTH_PROFILE=rows[0];if(!AUTH_PROFILE){showPending({status_acesso:'pendente'});return;}if(AUTH_PROFILE.status_acesso!=='aprovado'||AUTH_PROFILE.ativo===false){showPending(AUTH_PROFILE);return;}aplicarPerfil();document.body.classList.remove('auth-locked');await loadAll();}catch(e){saveSession(null);showAuthMessage(e.message);}}
-function aplicarPerfil(){document.body.classList.remove('access-leitor','access-colaborador','access-admin','access-manager','no-access-manager');document.body.classList.add(`access-${AUTH_PROFILE.perfil}`,canManageAccess()?'access-manager':'no-access-manager');const nome=AUTH_PROFILE.nome||AUTH_USER?.email||'Usuário';el('user-name').textContent=nome;el('sidebar-user-name').textContent=nome;el('user-role').textContent={leitor:'Leitor',colaborador:'Colaborador',admin:'Administrador'}[AUTH_PROFILE.perfil]||AUTH_PROFILE.perfil;el('user-avatar').textContent=nome.trim().charAt(0).toUpperCase();}
-async function bootAuth(){const hashSession=sessionFromHash();if(hashSession)saveSession(hashSession);else{try{AUTH_SESSION=JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)||'null');}catch(e){AUTH_SESSION=null;}}if(AUTH_SESSION)await iniciarSessao();}
+let REFRESH_PROMISE=null;
+async function refreshSession(){
+  if(!AUTH_SESSION?.refresh_token)return false;
+  // Evita duas renovações simultâneas: o refresh token do Supabase é de uso único.
+  if(!REFRESH_PROMISE)REFRESH_PROMISE=(async()=>{try{const data=await authRequest('/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:AUTH_SESSION.refresh_token})});saveSession(data);return true;}catch(e){return false;}finally{REFRESH_PROMISE=null;}})();
+  return REFRESH_PROMISE;
+}
+// Renova o token antes de expirar (o access token do Supabase dura ~1h).
+async function ensureFreshSession(){
+  if(!AUTH_SESSION?.access_token)return;
+  const exp=Number(AUTH_SESSION.expires_at||0);
+  if(!exp||exp-60<=Math.floor(Date.now()/1000))await refreshSession();
+}
+function authParamsFromUrl(){
+  const hash=new URLSearchParams(location.hash.slice(1)),query=new URLSearchParams(location.search);
+  const get=k=>hash.get(k)||query.get(k);
+  const out={access_token:hash.get('access_token'),refresh_token:hash.get('refresh_token'),expires_in:hash.get('expires_in'),expires_at:hash.get('expires_at'),type:hash.get('type'),error:get('error'),error_code:get('error_code'),error_description:get('error_description')};
+  if(out.access_token||out.error||out.error_code){
+    query.delete('error');query.delete('error_code');query.delete('error_description');
+    const qs=query.toString();history.replaceState(null,'',location.pathname+(qs?`?${qs}`:''));
+  }
+  return out;
+}
+async function getAuthenticatedUser(){
+  await ensureFreshSession();
+  let res=await fetch(`${SB_URL}/auth/v1/user`,{headers:authHeaders(null)});
+  // Token vencido pode voltar como 401 ou 403 (bad_jwt), conforme a versão do Supabase Auth.
+  if((res.status===401||res.status===403)&&await refreshSession())res=await fetch(`${SB_URL}/auth/v1/user`,{headers:authHeaders(null)});
+  if(!res.ok)throw new Error('Sessão expirada. Entre novamente.');
+  return res.json();
+}
+async function iniciarSessao(){
+  try{
+    AUTH_USER=await getAuthenticatedUser();
+    const rows=await sbGet('usuarios',`id=eq.${encodeURIComponent(AUTH_USER.id)}&select=*`);
+    AUTH_PROFILE=rows[0];
+    if(!AUTH_PROFILE){showPending({status_acesso:'pendente'});return;}
+    if(AUTH_PROFILE.status_acesso!=='aprovado'||AUTH_PROFILE.ativo===false){showPending(AUTH_PROFILE);return;}
+    el('auth-forms').style.display='block';el('auth-pending').style.display='none';
+    aplicarPerfil();document.body.classList.remove('auth-locked');await loadAll();
+  }catch(e){saveSession(null);AUTH_USER=null;AUTH_PROFILE=null;showAuthMessage(e.message);}
+}
+async function verificarAprovacao(){const btn=el('pending-check-btn');if(btn){btn.disabled=true;btn.textContent='Verificando...';}await iniciarSessao();if(btn){btn.disabled=false;btn.textContent='Verificar novamente';}}
+function aplicarPerfil(){document.body.classList.remove('access-leitor','access-colaborador','access-admin','access-manager','no-access-manager');document.body.classList.add(`access-${AUTH_PROFILE.perfil}`,canManageAccess()?'access-manager':'no-access-manager');const nome=AUTH_PROFILE.nome||AUTH_USER?.email||'Usuário';el('user-name').textContent=nome;el('sidebar-user-name').textContent=nome;el('user-role').textContent={leitor:'Leitor',colaborador:'Colaborador',admin:'Administrador'}[AUTH_PROFILE.perfil]||AUTH_PROFILE.perfil;el('hero-name').textContent=nome.trim().split(/\s+/)[0];el('hero-role').textContent=el('user-role').textContent;el('user-avatar').textContent=nome.trim().charAt(0).toUpperCase();}
+async function bootAuth(){
+  const p=authParamsFromUrl();
+  if(p.error||p.error_code){
+    try{AUTH_SESSION=JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)||'null');}catch(e){AUTH_SESSION=null;}
+    showAuthMessage(AUTH_ERRORS[p.error_code]||p.error_description||'Não foi possível validar o link do e-mail.');
+    return;
+  }
+  if(p.access_token){
+    saveSession({access_token:p.access_token,refresh_token:p.refresh_token,expires_in:Number(p.expires_in||3600),expires_at:Number(p.expires_at||0)||undefined,token_type:'bearer'});
+    if(p.type==='recovery'){showAuthTab('recovery');showAuthMessage('Defina sua nova senha.','ok');return;}
+  }else{
+    try{AUTH_SESSION=JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)||'null');}catch(e){AUTH_SESSION=null;}
+  }
+  if(AUTH_SESSION)await iniciarSessao();
+}
 
 function norm(s){ return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));}
@@ -135,23 +272,27 @@ function toast(msg, type='ok'){
 
 // ── SUPABASE ──
 async function sbGet(table, params=''){
+  await ensureFreshSession();
   const r=await fetch(`${SB_URL}/rest/v1/${table}?${params}&limit=500`,{headers:authHeaders(null)});
   if(!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
   return r.json();
 }
 async function sbInsert(table, row){
   if(!requireManage())throw new Error('Perfil sem permissão de escrita.');
+  await ensureFreshSession();
   const r=await fetch(`${SB_URL}/rest/v1/${table}`,{method:'POST',headers:authHeaders('application/json','return=representation'),body:JSON.stringify(row)});
   if(!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
   return r.json();
 }
 async function sbUpdate(table, id, row){
   if(!requireManage())throw new Error('Perfil sem permissão de escrita.');
+  await ensureFreshSession();
   const r=await fetch(`${SB_URL}/rest/v1/${table}?id=eq.${id}`,{method:'PATCH',headers:authHeaders('application/json','return=minimal'),body:JSON.stringify(row)});
   if(!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
 }
 async function sbDelete(table, id){
   if(!requireManage())throw new Error('Perfil sem permissão de exclusão.');
+  await ensureFreshSession();
   const r=await fetch(`${SB_URL}/rest/v1/${table}?id=eq.${id}`,{method:'DELETE',headers:authHeaders('application/json','return=minimal')});
   if(!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
 }
@@ -253,7 +394,7 @@ function renderAcessos(){
   const list=el('access-list');if(!list||!canManageAccess()) return;
   const q=norm(el('access-search')?.value||''),status=el('access-status')?.value||'';
   const rows=DATA.usuarios.filter(u=>(!q||norm(`${u.nome||''} ${u.email||''}`).includes(q))&&(!status||u.status_acesso===status));
-  el('access-summary').textContent=`${rows.length} solicitação${rows.length!==1?'ões':'ão'} exibida${rows.length!==1?'s':''}`;
+  el('access-summary').textContent=`${rows.length} solicitaç${rows.length!==1?'ões':'ão'} exibida${rows.length!==1?'s':''}`;
   list.innerHTML=rows.length?rows.map(u=>{
     const self=u.id===AUTH_USER?.id;
     return `<div class="access-card">
@@ -262,7 +403,7 @@ function renderAcessos(){
         <select id="perfil-${u.id}" ${self?'disabled':''}><option value="leitor" ${u.perfil==='leitor'?'selected':''}>Leitor</option><option value="colaborador" ${u.perfil==='colaborador'?'selected':''}>Colaborador</option><option value="admin" ${u.perfil==='admin'?'selected':''}>Administrador</option></select>
         <select id="status-${u.id}" ${self?'disabled':''}><option value="pendente" ${u.status_acesso==='pendente'?'selected':''}>Pendente</option><option value="aprovado" ${u.status_acesso==='aprovado'?'selected':''}>Aprovado</option><option value="rejeitado" ${u.status_acesso==='rejeitado'?'selected':''}>Rejeitado</option></select>
         <label class="access-active"><input id="ativo-${u.id}" type="checkbox" ${u.ativo!==false?'checked':''} ${self?'disabled':''}> Ativo</label>
-        ${!self&&u.status_acesso==='pendente'?`<button class="btn-sec" style="color:#b91c1c;border-color:#fecaca" onclick="adminAtualizarUsuario('${u.id}','rejeitado')">Rejeitar</button><button class="btn-primary" onclick="adminAtualizarUsuario('${u.id}','aprovado')">Aprovar</button>`:`<button class="btn-primary" ${self?'disabled title="Seu próprio acesso não pode ser alterado aqui"':''} onclick="adminAtualizarUsuario('${u.id}')">Salvar</button>`}
+        ${!self&&u.status_acesso==='pendente'?`<button class="btn-sec" style="color:var(--red);border-color:var(--red)" onclick="adminAtualizarUsuario('${u.id}','rejeitado')">Rejeitar</button><button class="btn-primary" onclick="adminAtualizarUsuario('${u.id}','aprovado')">Aprovar</button>`:`<button class="btn-primary" ${self?'disabled title="Seu próprio acesso não pode ser alterado aqui"':''} onclick="adminAtualizarUsuario('${u.id}')">Salvar</button>`}
       </div>
     </div>`;
   }).join(''):'<div class="empty-state">Nenhuma solicitação encontrada.</div>';
@@ -272,6 +413,7 @@ async function adminAtualizarUsuario(id,statusOverride){
   if(!requireAccessManager()) return;
   const perfil=el(`perfil-${id}`).value,status=statusOverride||el(`status-${id}`).value,ativo=el(`ativo-${id}`).checked;
   try{
+    await ensureFreshSession();
     const r=await fetch(`${SB_URL}/rest/v1/rpc/admin_atualizar_usuario`,{method:'POST',headers:authHeaders(),body:JSON.stringify({p_usuario_id:id,p_status:status,p_perfil:perfil,p_ativo:ativo})});
     const data=await r.json().catch(()=>null);if(!r.ok)throw new Error(data?.message||data?.error||`Falha (${r.status})`);
     toast('Acesso atualizado com sucesso.');await loadAcessos();
@@ -298,7 +440,7 @@ function renderDashboard(){
     ${kpiCard('Concluídas',concluidas,'','','',pCo+'% de resolução',pCo)}
     ${kpiCard('Criticidade alta',criticas,'','','',pCr+'% do total',pCr)}
     ${kpiCard('Vencidas',vencidas,'','','',vencidas?'Atenção imediata':'Sem atrasos',vencidas?Math.min(100,vencidas*20):0,vencidas?'warn':'')}
-    ${kpiCard('Taxa de resolução',taxa+'%','','','',''+concluidas+fechadas+' de '+total+' encerradas',taxa,taxa>=80?'success':taxa>=50?'warn':'danger')}
+    ${kpiCard('Taxa de resolução',taxa+'%','','','',(concluidas+fechadas)+' de '+total+' encerradas',taxa,taxa>=80?'success':taxa>=50?'warn':'danger')}
   `;
 
   const byEmp = groupBy(oc,'empresa');
@@ -307,7 +449,7 @@ function renderDashboard(){
 
   // Criticidade
   const byCrit={'Alta':criticas,'Média':oc.filter(r=>r.criticidade==='media').length,'Baixa':oc.filter(r=>r.criticidade==='baixa').length};
-  mkChart('chartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#c0392b','#c8841a','#00a89b']);
+  mkChart('chartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF7A85','#FFB547','#16E0C9']);
 
   // Mensal
   const byMes={};
@@ -321,7 +463,7 @@ function renderDashboard(){
 
   // Status
   const bySt={'Aberta':abertas,'Concluída':concluidas,'Fechada':oc.filter(r=>r.status==='fechada').length};
-  mkChart('chartStatus','doughnut',Object.keys(bySt),Object.values(bySt),['#1a4fa0','#00a89b','#8baec8']);
+  mkChart('chartStatus','doughnut',Object.keys(bySt),Object.values(bySt),['#4D6BFF','#16E0C9','#A7B0C0']);
 
   // Recentes
   const rec=oc.filter(r=>r.status==='aberta').slice(0,5);
@@ -332,7 +474,7 @@ function renderDashboard(){
           <td style="padding:10px;border-bottom:1px solid var(--line)">${r.titulo.slice(0,50)}${r.titulo.length>50?'…':''}</td>
           <td style="padding:10px;border-bottom:1px solid var(--line)">${r.empresa||'—'}</td>
           <td style="padding:10px;border-bottom:1px solid var(--line)">${badge('crit',r.criticidade)}</td>
-          <td style="padding:10px;border-bottom:1px solid var(--line);${isVencida(r)?'color:#ef4444;font-weight:700':''}">${fmt(r.prazo)}</td>
+          <td style="padding:10px;border-bottom:1px solid var(--line);${isVencida(r)?'color:var(--red);font-weight:700':''}">${fmt(r.prazo)}</td>
         </tr>`).join('')}</tbody>
       </table>`
     : `<div style="text-align:center;padding:30px;color:var(--muted);font-size:13.5px">Nenhuma ocorrência aberta 🎉</div>`;
@@ -348,7 +490,7 @@ function kpiCard(label,val,_ic,_col,hl=false,hint='',pct=-1,variant=''){
 function groupBy(arr,key){
   const r={};arr.forEach(a=>{const k=a[key]||'Desconhecido';r[k]=(r[k]||[]);r[k].push(a);});return r;
 }
-const EXEC=['#1a4fa0','#00c6b8','#0d3d7a','#00a89b','#1e56c4','#2ec4b6','#154090','#17b8ab'];
+const EXEC=['#16E0C9'];
 function colorArr(i){return EXEC[i%EXEC.length];}
 function mkChart(id,type,labels,data,colors,dir){
   if(charts[id]) charts[id].destroy();
@@ -357,18 +499,18 @@ function mkChart(id,type,labels,data,colors,dir){
   const isH=dir==='horizontal',isD=type==='doughnut',isL=type==='line',isB=type==='bar';
   const BF={family:"'Inter',system-ui,sans-serif",size:11,weight:'500'};
   let bg,bc,bw=0;
-  if(isD){bg=['#1a4fa0','#00c6b8','#0d3d7a','#00a89b','#1e56c4','#2ec4b6'];bc=bg.map(()=>'rgba(255,255,255,.4)');bw=0.5;}
-  else if(isL){const g=ctx.createLinearGradient(0,0,0,230);g.addColorStop(0,'rgba(26,79,160,.16)');g.addColorStop(1,'rgba(0,198,184,.02)');bg=g;bc='#1a4fa0';bw=2.5;}
-  else{bg=data.map((_,i)=>{const g=ctx.createLinearGradient(isH?200:0,0,0,isH?0:200);const p=[['#1a4fa0','#2563eb'],['#00a89b','#00c6b8'],['#0d3d7a','#1a6fa0'],['#065f46','#00a89b'],['#1e3a8a','#3b82f6'],['#6d28d9','#8b5cf6']];const[c1,c2]=p[i%p.length];g.addColorStop(0,c1);g.addColorStop(1,c2);return g;});bc=data.map((_,i)=>EXEC[i%EXEC.length]);bw=0;}
-  charts[id]=new Chart(ctx,{type,data:{labels,datasets:[{data,backgroundColor:bg,borderColor:bc,borderWidth:bw,borderRadius:isB?5:0,borderSkipped:false,tension:.42,fill:isL,pointRadius:isL?0:0,pointHoverRadius:isL?5:0,pointBackgroundColor:'#fff',pointBorderColor:'#1a4fa0',pointBorderWidth:2,hoverOffset:isD?8:0,cutout:isD?'66%':undefined}]},
+  if(isD){bg=colors||['#16E0C9','#4D6BFF','#FFB547','#A7B0C0'];bc='#0D1118';bw=3;}
+  else if(isL){const g=ctx.createLinearGradient(0,0,0,230);g.addColorStop(0,'rgba(22,224,201,.28)');g.addColorStop(1,'rgba(22,224,201,0)');bg=g;bc='#16E0C9';bw=2.5;}
+  else{bg='#16E0C9';bc='#16E0C9';}
+  charts[id]=new Chart(ctx,{type,data:{labels,datasets:[{data,backgroundColor:bg,borderColor:bc,borderWidth:bw,borderRadius:isB?8:0,maxBarThickness:26,borderSkipped:false,tension:.42,fill:isL,pointRadius:isL?3:0,pointHoverRadius:isL?5:0,pointBackgroundColor:'#000',pointBorderColor:'#16E0C9',pointBorderWidth:2,hoverOffset:isD?8:0,cutout:isD?'66%':undefined}]},
   options:{maintainAspectRatio:false,indexAxis:isH?'y':'x',animation:{duration:500,easing:'easeInOutQuart'},
   plugins:{
-    legend:{display:isD,position:'bottom',labels:{font:{...BF,size:12},padding:16,color:'rgba(255,255,255,.8)',usePointStyle:true,pointStyle:'circle',boxWidth:10}},
-    tooltip:{backgroundColor:'#0d2137',titleColor:'rgba(139,174,200,.9)',bodyColor:'#fff',borderColor:'rgba(0,198,184,.25)',borderWidth:1,padding:11,cornerRadius:7,callbacks:{label:c=>{const tot=Array.isArray(data)?data.reduce((a,b)=>a+b,0):c.raw;return ` ${c.raw} (${tot?Math.round(c.raw/tot*100):0}%)`;},title:t=>t[0].label}}
+    legend:{display:isD,position:'bottom',labels:{font:{...BF,size:12},padding:16,color:'#D6DEEA',usePointStyle:true,pointStyle:'circle',boxWidth:10}},
+    tooltip:{backgroundColor:'#151B26',titleColor:'#A7B0C0',bodyColor:'#fff',borderColor:'#232B3A',borderWidth:1,padding:11,cornerRadius:7,callbacks:{label:c=>{const tot=Array.isArray(data)?data.reduce((a,b)=>a+b,0):c.raw;return ` ${c.raw} (${tot?Math.round(c.raw/tot*100):0}%)`;},title:t=>t[0].label}}
   },
   scales:isD?{}:{
-    x:{grid:{color:isH?'rgba(226,232,240,.5)':'transparent',lineWidth:.5},border:{display:false},ticks:{font:{...BF},color:'#8baec8',padding:6,maxTicksLimit:8}},
-    y:{grid:{color:isH?'transparent':'rgba(226,232,240,.5)',lineWidth:.5},border:{display:false},ticks:{font:{...BF},color:'#8baec8',padding:6,callback:v=>Number.isInteger(v)?v:null}}
+    x:{grid:{color:isH?'#232B3A':'transparent',lineWidth:.5},border:{display:false},ticks:{font:{...BF},color:'#A7B0C0',padding:6,maxTicksLimit:8}},
+    y:{beginAtZero:true,grid:{color:isH?'transparent':'#232B3A',lineWidth:.5},border:{display:false},ticks:{font:{...BF},color:'#A7B0C0',padding:6,callback:function(v){return isH?this.getLabelForValue(v):Number.isInteger(v)?v:null;}}}
   }}});
 }
 
@@ -409,15 +551,15 @@ function renderOcorrencias(){
         <td>${r.fiscal||'—'}</td>
         <td>${badge('crit',r.criticidade)}</td>
         <td>${badge('st',r.status)}</td>
-        <td style="${isVencida(r)?'color:#fca5a5;font-weight:700':''}">${fmt(r.prazo)}</td>
+        <td style="${isVencida(r)?'color:var(--red);font-weight:700':''}">${fmt(r.prazo)}</td>
         <td style="white-space:nowrap">
           <button class="btn-sec" style="padding:5px 10px;font-size:12px" onclick="verOcorrencia('${r.id}')">Ver</button>
           ${canManage()&&podeEnviarContratada(r)?`<button class="btn-sec" style="padding:5px 9px;margin-left:4px;color:var(--teal);border-color:var(--teal)" onclick="abrirNotificacao('${r.id}')" title="Enviar para Contratada">✉</button>`:''}
           ${canManage()?`<button class="btn-danger" style="margin-left:4px" onclick="confirmarExcluir('${r.id}','ocorrencia')">🗑</button>`:''}
         </td>
       </tr>`).join('')
-    : '<tr><td colspan="9" style="text-align:center;padding:40px;color:rgba(255,255,255,.5)">Nenhuma ocorrência encontrada.</td></tr>';
-  const _oc=el('occ-count');if(_oc){_oc.textContent=`${arr.length} ocorrência${arr.length!==1?'s':''} encontrada${arr.length!==1?'s':''}`;_oc.style.color='rgba(255,255,255,.55)';}
+    : '<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--muted)">Nenhuma ocorrência encontrada.</td></tr>';
+  const _oc=el('occ-count');if(_oc){_oc.textContent=`${arr.length} ocorrência${arr.length!==1?'s':''} encontrada${arr.length!==1?'s':''}`;_oc.style.color='var(--muted)';}
 }
 
 function globalSearchFn(v){
@@ -437,7 +579,7 @@ async function verOcorrencia(id){
   el('modal-body').innerHTML=`
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       ${badge('crit',r.criticidade)} ${badge('st',r.status)}
-      ${isVencida(r)?'<span class="badge" style="background:#fef2f2;color:#dc2626">⏰ Vencida</span>':''}
+      ${isVencida(r)?'<span class="badge" style="background:var(--red-soft);color:var(--red)">⏰ Vencida</span>':''}
     </div>
     <div class="detail-row"><div class="detail-key">Empresa</div><div class="detail-val">${r.empresa||'—'}</div></div>
     <div class="detail-row"><div class="detail-key">Frente de Serviço</div><div class="detail-val">${r.frente_servico||'—'}</div></div>
@@ -445,15 +587,15 @@ async function verOcorrencia(id){
     <div class="detail-row"><div class="detail-key">Encarregado</div><div class="detail-val">${r.encarregado||'—'}</div></div>
     <div class="detail-row"><div class="detail-key">Fiscal de Campo</div><div class="detail-val">${r.fiscal||'—'}</div></div>
     <div class="detail-row"><div class="detail-key">Abertura</div><div class="detail-val">${fmt(r.data_abertura)}</div></div>
-    <div class="detail-row"><div class="detail-key">Prazo</div><div class="detail-val" style="${isVencida(r)?'color:#ef4444;font-weight:700':''}">${fmt(r.prazo)}</div></div>
-    ${r.descricao?`<div style="margin-top:14px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Descrição</div><div style="font-size:13.5px;line-height:1.6;white-space:pre-wrap;background:#f8fafc;padding:12px;border-radius:8px">${r.descricao}</div></div>`:''}
-    ${r.acao_corretiva?`<div style="margin-top:12px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Ação Corretiva</div><div style="font-size:13.5px;line-height:1.6;white-space:pre-wrap;background:#f0fdf4;padding:12px;border-radius:8px">${r.acao_corretiva}</div></div>`:''}
+    <div class="detail-row"><div class="detail-key">Prazo</div><div class="detail-val" style="${isVencida(r)?'color:var(--red);font-weight:700':''}">${fmt(r.prazo)}</div></div>
+    ${r.descricao?`<div style="margin-top:14px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Descrição</div><div style="font-size:13.5px;line-height:1.6;white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:8px">${r.descricao}</div></div>`:''}
+    ${r.acao_corretiva?`<div style="margin-top:12px"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Ação Corretiva</div><div style="font-size:13.5px;line-height:1.6;white-space:pre-wrap;background:var(--card2);padding:12px;border-radius:8px">${r.acao_corretiva}</div></div>`:''}
     <div class="cobranca-list">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <div><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Cobranças enviadas</div><div style="font-size:11px;color:var(--muted);margin-top:3px">Histórico de notificações desta ocorrência.</div></div>
         ${canManage()&&podeEnviarContratada(r)?`<button class="btn-sec" style="color:var(--teal);border-color:var(--teal);font-size:11px" onclick="abrirNotificacao('${r.id}')">✉ Nova cobrança</button>`:''}
       </div>
-      ${cobrancas.length?cobrancas.map(h=>`<div class="cobranca-item"><span>${new Date(h.data_envio).toLocaleString('pt-BR')}</span><span title="${escapeHtml((h.destinatarios||[]).join(', '))}">${escapeHtml((h.destinatarios||[]).join(', '))}</span><b style="color:${['enviado','enviado_manual'].includes(h.status_envio)?'#15803d':'#dc2626'}">${h.status_envio==='enviado_manual'?'Enviado manualmente':h.status_envio==='enviado'?'Enviado':'Falha'}</b></div>`).join(''):'<div style="font-size:12px;color:var(--muted);padding:14px 0">Nenhuma cobrança enviada.</div>'}
+      ${cobrancas.length?cobrancas.map(h=>`<div class="cobranca-item"><span>${new Date(h.data_envio).toLocaleString('pt-BR')}</span><span title="${escapeHtml((h.destinatarios||[]).join(', '))}">${escapeHtml((h.destinatarios||[]).join(', '))}</span><b style="color:${['enviado','enviado_manual'].includes(h.status_envio)?'var(--teal)':'var(--red)'}">${h.status_envio==='enviado_manual'?'Enviado manualmente':h.status_envio==='enviado'?'Enviado':'Falha'}</b></div>`).join(''):'<div style="font-size:12px;color:var(--muted);padding:14px 0">Nenhuma cobrança enviada.</div>'}
     </div>
     ${canManage()&&r.status==='aberta'?`
     <div class="validation-card">
@@ -471,26 +613,26 @@ async function verOcorrencia(id){
         </label>
       </div>
       <div class="validation-feedback" id="validation-feedback-${r.id}">A ocorrência permanecerá com o status Aberta.</div>
-      <div id="validation-action-${r.id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid #cbd5e1">
+      <div id="validation-action-${r.id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
         <div class="validation-title">Registre a ação corretiva</div>
         <div class="validation-help">Preencha a descrição e anexe a evidência fotográfica antes de concluir.</div>
 
         <div style="margin-top:12px">
-          <label for="acao-descricao-${r.id}" style="display:block;margin-bottom:6px;font-size:12px;font-weight:700;color:#334155">
-            Descreva a ação adotada <span style="color:#dc2626">*</span>
+          <label for="acao-descricao-${r.id}" style="display:block;margin-bottom:6px;font-size:12px;font-weight:700;color:var(--muted)">
+            Descreva a ação adotada <span style="color:var(--red)">*</span>
           </label>
           <textarea
             id="acao-descricao-${r.id}"
             rows="4"
             placeholder="Informe detalhadamente a ação corretiva executada..."
             oninput="invalidarAcaoCorretiva('${r.id}')"
-            style="width:100%;resize:vertical;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:inherit"
+            style="width:100%;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card2);color:var(--text);font:inherit"
           >${escapeHtml(r.acao_corretiva||'')}</textarea>
         </div>
 
         <div style="margin-top:12px">
-          <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px">
-            Evidência fotográfica <span style="color:#dc2626">*</span>
+          <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">
+            Evidência fotográfica <span style="color:var(--red)">*</span>
           </div>
           <button type="button" class="btn-sec" onclick="el('acao-fotos-${r.id}').click()" style="font-size:12px;padding:8px 12px">
             📷 Adicionar foto
@@ -503,7 +645,7 @@ async function verOcorrencia(id){
             style="display:none"
             onchange="validarFotosAcao('${r.id}',this)"
           >
-          <div id="acao-contador-${r.id}" style="margin-top:7px;font-size:11px;color:#64748b">
+          <div id="acao-contador-${r.id}" style="margin-top:7px;font-size:11px;color:var(--muted)">
             Verificando evidências cadastradas...
           </div>
           <div id="acao-preview-${r.id}" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px;margin-top:9px"></div>
@@ -537,8 +679,8 @@ async function verOcorrencia(id){
     ${canManage()&&r.status!=='aberta'?`<div style="margin-top:16px">
       <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Alterar Status</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${r.status!=='aberta'?`<button onclick="mudarStatus('${r.id}','aberta')" class="btn-sec" style="font-size:12px;padding:6px 12px;color:#123f9d;border-color:#123f9d">↺ Reabrir ocorrência</button>`:''}
-        ${r.status!=='fechada'?`<button onclick="mudarStatus('${r.id}','fechada')" class="btn-sec" style="font-size:12px;padding:6px 12px">Fechar ocorrência</button>`:'<span class="badge" style="background:#f1f5f9;color:#475569">Ocorrência fechada</span>'}
+        ${r.status!=='aberta'?`<button onclick="mudarStatus('${r.id}','aberta')" class="btn-sec" style="font-size:12px;padding:6px 12px;color:var(--teal);border-color:var(--teal)">↺ Reabrir ocorrência</button>`:''}
+        ${r.status!=='fechada'?`<button onclick="mudarStatus('${r.id}','fechada')" class="btn-sec" style="font-size:12px;padding:6px 12px">Fechar ocorrência</button>`:'<span class="badge" style="background:var(--card2);color:var(--muted)">Ocorrência fechada</span>'}
       </div>
     </div>`:''}
     <div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px">
@@ -554,6 +696,7 @@ async function verOcorrencia(id){
 
   // Busca anexos do bucket evidencias
   try{
+    await ensureFreshSession();
     const res=await fetch(`${SB_URL}/storage/v1/object/list/evidencias`,{
       method:'POST',
       headers:authHeaders(),
@@ -576,13 +719,13 @@ async function verOcorrencia(id){
         if(isImg) return `<a href="${url}" target="_blank" style="display:block;border-radius:9px;overflow:hidden;border:2px solid var(--line);aspect-ratio:1">
           <img src="${url}" alt="${f.name}" style="width:100%;height:100%;object-fit:cover" onerror="this.parentElement.innerHTML='<div style=padding:12px;font-size:11px;color:var(--muted)>'+decodeURIComponent('${encodeURIComponent(f.name)}')+'</div>'">
         </a>`;
-        if(isPdf) return `<a href="${url}" target="_blank" style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;border:2px solid var(--line);padding:14px 8px;text-decoration:none;gap:6px;background:#f8fafc">
+        if(isPdf) return `<a href="${url}" target="_blank" style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;border:2px solid var(--line);padding:14px 8px;text-decoration:none;gap:6px;background:var(--card2)">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#e34948" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          <span style="font-size:10px;color:#64748b;text-align:center;word-break:break-all;line-height:1.3">${f.name.slice(0,30)}</span>
+          <span style="font-size:10px;color:var(--muted);text-align:center;word-break:break-all;line-height:1.3">${f.name.slice(0,30)}</span>
         </a>`;
-        return `<a href="${url}" target="_blank" style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;border:2px solid var(--line);padding:14px 8px;text-decoration:none;gap:6px;background:#f8fafc">
+        return `<a href="${url}" target="_blank" style="display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;border:2px solid var(--line);padding:14px 8px;text-decoration:none;gap:6px;background:var(--card2)">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
-          <span style="font-size:10px;color:#64748b;text-align:center;word-break:break-all;line-height:1.3">${f.name.slice(0,30)}</span>
+          <span style="font-size:10px;color:var(--muted);text-align:center;word-break:break-all;line-height:1.3">${f.name.slice(0,30)}</span>
         </a>`;
       }).join('')}
     </div>`;
@@ -683,7 +826,7 @@ function validarFotosAcao(id,input){
   const preview=el(`acao-preview-${id}`);
   if(preview){
     preview.innerHTML=accepted.map(file=>`
-      <div style="position:relative;aspect-ratio:1;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#f8fafc">
+      <div style="position:relative;aspect-ratio:1;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card2)">
         <img src="${URL.createObjectURL(file)}" alt="${escapeHtml(file.name)}" style="width:100%;height:100%;object-fit:cover">
       </div>
     `).join('');
@@ -696,6 +839,7 @@ async function uploadFotosAcao(files,recordId){
     const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
     const unique=globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const path=`${recordId}/${unique}_acao_corretiva_${safe}`;
+    await ensureFreshSession();
     const res=await fetch(`${SB_URL}/storage/v1/object/evidencias/${path}`,{
       method:'POST',
       headers:{...authHeaders(null),'Content-Type':file.type,'x-upsert':'false'},
@@ -870,7 +1014,7 @@ function renderAtividades(){
   el('ativ-tbody').innerHTML=arr.length
     ? arr.map(r=>`<tr>
         <td><b>${(r.titulo||'').slice(0,55)}</b></td>
-        <td><span class="badge" style="background:#eff6ff;color:#3b82f6">${r.tipo||'—'}</span></td>
+        <td><span class="badge" style="background:var(--blue);color:#fff">${r.tipo||'—'}</span></td>
         <td>${r.empresa||'—'}</td>
         <td>${r.responsavel||'—'}</td>
         <td>${fmt(r.data_atividade)}</td>
@@ -946,7 +1090,7 @@ function renderRelatorio(){
   mkChart('rChartEmp','bar',Object.keys(byEmp),Object.values(byEmp).map(v=>v.length),Object.values(byEmp).map((_,i)=>colorArr(i)),'horizontal');
 
   const byCrit={'Alta':criticas,'Média':arr.filter(r=>r.criticidade==='media').length,'Baixa':arr.filter(r=>r.criticidade==='baixa').length};
-  mkChart('rChartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#ef4444','#f59e0b','#22c55e']);
+  mkChart('rChartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF7A85','#FFB547','#16E0C9']);
 
   el('rel-tbody').innerHTML=arr.length
     ? arr.map(r=>`<tr>
@@ -1224,6 +1368,7 @@ async function uploadFiles(files,bucket,recordId,progId,fillId){
     try{
       const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
       const path=`${recordId}/${Date.now()}_${safe}`;
+      await ensureFreshSession();
       const res=await fetch(`${SB_URL}/storage/v1/object/${bucket}/${path}`,{
         method:'POST',
         headers:{...authHeaders(null),'Content-Type':file.type,'x-upsert':'true'},
@@ -1251,15 +1396,15 @@ function renderContratadas(){
   body.innerHTML=rows.length?rows.map(c=>{
     const autoridades=DATA.autoridades.filter(a=>a.contratada_id===c.id&&a.ativo!==false).length;
     return `<tr>
-      <td><b>${escapeHtml(c.nome_fantasia)}</b><div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:3px">${escapeHtml(c.razao_social)}</div></td>
+      <td><b>${escapeHtml(c.nome_fantasia)}</b><div style="font-size:11px;color:var(--muted);margin-top:3px">${escapeHtml(c.razao_social)}</div></td>
       <td>${escapeHtml(c.cnpj||'—')}</td>
-      <td>${escapeHtml(c.responsavel||'—')}<div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:3px">${escapeHtml(c.cargo||'')}</div></td>
-      <td>${escapeHtml(c.email||'—')}<div style="font-size:11px;color:rgba(255,255,255,.5);margin-top:3px">${escapeHtml(c.telefone||'')}</div></td>
+      <td>${escapeHtml(c.responsavel||'—')}<div style="font-size:11px;color:var(--muted);margin-top:3px">${escapeHtml(c.cargo||'')}</div></td>
+      <td>${escapeHtml(c.email||'—')}<div style="font-size:11px;color:var(--muted);margin-top:3px">${escapeHtml(c.telefone||'')}</div></td>
       <td>${autoridades}</td>
       <td><span class="status-dot ${c.ativo===false?'off':''}"></span>${c.ativo===false?'Inativa':'Ativa'}</td>
       <td style="white-space:nowrap">${canManage()?`<button class="btn-sec" style="padding:5px 10px" onclick="editarContratada('${c.id}')">Editar</button> <button class="btn-danger" style="padding:5px 9px" onclick="confirmarExcluirContratada('${c.id}')">🗑</button>`:'—'}</td>
     </tr>`;
-  }).join(''):'<tr><td colspan="7" style="text-align:center;padding:40px;color:rgba(255,255,255,.5)">Nenhuma contratada cadastrada.</td></tr>';
+  }).join(''):'<tr><td colspan="7" style="text-align:center;padding:40px;color:var(--muted)">Nenhuma contratada cadastrada.</td></tr>';
   el('contratada-count').textContent=`${rows.length} contratada${rows.length!==1?'s':''} encontrada${rows.length!==1?'s':''}`;
 }
 
@@ -1288,7 +1433,7 @@ function abrirEditorContratada(c){
       <div class="field"><label>Telefone</label><input id="c_telefone" value="${escapeHtml(c?.telefone||'')}"></div>
     </div>
     <div class="autoridades-box">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b style="font-size:13px;color:var(--navy)">Autoridades da Contratada</b><div style="font-size:11.5px;color:var(--muted);margin-top:3px">Diretor, gerente, coordenador, engenheiro ou responsável SST.</div></div><button class="btn-sec" onclick="addAutoridadeEditor()">+ Autoridade</button></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b style="font-size:13px;color:var(--text)">Autoridades da Contratada</b><div style="font-size:11.5px;color:var(--muted);margin-top:3px">Diretor, gerente, coordenador, engenheiro ou responsável SST.</div></div><button class="btn-sec" onclick="addAutoridadeEditor()">+ Autoridade</button></div>
       <div id="autoridades-editor">${autoridades.map(a=>autoridadeEditorHtml(a)).join('')}</div>
     </div>`;
   el('modal-foot').innerHTML=`<button class="btn-sec" onclick="closeModal()">Cancelar</button><button class="btn-primary" id="btn-salvar-contratada" onclick="salvarContratada()">Salvar Contratada</button>`;
@@ -1333,7 +1478,7 @@ function confirmarExcluirContratada(id){
   if(vinculada){toast('A contratada possui ocorrências vinculadas. Inative o cadastro em vez de excluir.','warn');return;}
   el('modal-title').textContent='⚠ Excluir Contratada';
   el('modal-body').innerHTML='<p style="font-size:14px">Deseja excluir esta contratada e todas as autoridades cadastradas?</p>';
-  el('modal-foot').innerHTML=`<button class="btn-sec" onclick="closeModal()">Cancelar</button><button class="btn-primary" style="background:#ef4444" onclick="excluirContratada('${id}')">Excluir definitivamente</button>`;
+  el('modal-foot').innerHTML=`<button class="btn-sec" onclick="closeModal()">Cancelar</button><button class="btn-primary" style="background:var(--red)" onclick="excluirContratada('${id}')">Excluir definitivamente</button>`;
   el('overlay').classList.add('show');
 }
 
@@ -1347,33 +1492,33 @@ function renderEmpresas(){
   const byEmp={};
   DATA.ocorrencias.forEach(r=>{const k=r.empresa||'Não informada';if(!byEmp[k])byEmp[k]=[];byEmp[k].push(r);});
   const sorted=Object.entries(byEmp).sort((a,b)=>b[1].length-a[1].length);
-  const COLORS_EMP=['#1a4fa0','#00a89b','#1e56c4','#0d3d7a','#2ec4b6','#154090'];
+  const COLORS_EMP=['#16E0C9'];
   el('emp-cards').innerHTML=sorted.map(([emp,rows],i)=>{
     const alta=rows.filter(r=>r.criticidade==='alta').length;
     const abertas=rows.filter(r=>r.status==='aberta').length;
     const concl=rows.filter(r=>r.status==='concluida'||r.status==='fechada').length;
     const taxa=rows.length?Math.round(concl/rows.length*100):0;
     const c=COLORS_EMP[i%COLORS_EMP.length];
-    return `<div onclick="openEmpDetail('${emp.replace(/'/g,"\'")}',${i})" style="background:#1e3a5f;border:1px solid rgba(255,255,255,.1);border-left:4px solid ${c};border-radius:12px;padding:20px;cursor:pointer;transition:transform .15s,box-shadow .15s" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 6px 20px rgba(13,33,55,.3)'" onmouseout="this.style.transform='';this.style.boxShadow=''">
+    return `<div onclick="openEmpDetail('${emp.replace(/'/g,"\'")}',${i})" style="background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;cursor:pointer;transition:transform .15s,box-shadow .15s" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 0 0 1px var(--teal)'" onmouseout="this.style.transform='';this.style.boxShadow=''">
       <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:12px">${emp}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px">
-        <div style="text-align:center;padding:8px;background:rgba(255,255,255,.06);border-radius:8px">
+        <div style="text-align:center;padding:8px;background:var(--card2);border-radius:8px">
           <div style="font-size:20px;font-weight:800;color:#fff">${rows.length}</div>
-          <div style="font-size:10px;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:.05em">Total</div>
+          <div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Total</div>
         </div>
-        <div style="text-align:center;padding:8px;background:rgba(255,255,255,.06);border-radius:8px">
-          <div style="font-size:20px;font-weight:800;color:${alta>0?'#fca5a5':'#fff'}">${alta}</div>
-          <div style="font-size:10px;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:.05em">Críticas</div>
+        <div style="text-align:center;padding:8px;background:var(--card2);border-radius:8px">
+          <div style="font-size:20px;font-weight:800;color:${alta>0?'var(--red)':'#fff'}">${alta}</div>
+          <div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Críticas</div>
         </div>
-        <div style="text-align:center;padding:8px;background:rgba(255,255,255,.06);border-radius:8px">
-          <div style="font-size:20px;font-weight:800;color:${abertas>0?'#fcd34d':'#5eead4'}">${abertas}</div>
-          <div style="font-size:10px;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:.05em">Abertas</div>
+        <div style="text-align:center;padding:8px;background:var(--card2);border-radius:8px">
+          <div style="font-size:20px;font-weight:800;color:${abertas>0?'var(--amber)':'var(--teal)'}">${abertas}</div>
+          <div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Abertas</div>
         </div>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(255,255,255,.6);margin-bottom:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);margin-bottom:6px">
         <span>Taxa de resolução</span><span style="font-weight:700;color:#fff">${taxa}%</span>
       </div>
-      <div style="height:4px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden">
+      <div style="height:4px;background:var(--card2);border-radius:3px;overflow:hidden">
         <div style="height:100%;width:${taxa}%;background:${c};border-radius:3px"></div>
       </div>
     </div>`;
@@ -1392,10 +1537,10 @@ function openEmpDetail(emp){
         <td>${r.encarregado||'—'}</td>
         <td>${badge('crit',r.criticidade)}</td>
         <td>${badge('st',r.status)}</td>
-        <td style="${isVencida(r)?'color:#fca5a5;font-weight:700':''}">${fmt(r.prazo)}</td>
+        <td style="${isVencida(r)?'color:var(--red);font-weight:700':''}">${fmt(r.prazo)}</td>
         <td><button class="btn-sec" style="padding:4px 10px;font-size:12px" onclick="event.stopPropagation();verOcorrencia('${r.id}')">Ver</button></td>
       </tr>`).join('')
-    :'<tr><td colspan="7" style="text-align:center;padding:30px;color:rgba(255,255,255,.5)">Nenhuma ocorrência.</td></tr>';
+    :'<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--muted)">Nenhuma ocorrência.</td></tr>';
   el('emp-view-cards').style.display='none';
   el('emp-detail').style.display='block';
 }
@@ -1643,7 +1788,7 @@ ${r.acao_corretiva?`<div class="section">
     </div>
     <canvas id="camCanvas" style="display:none"></canvas>
     <div class="cam-preview-strip" id="camStrip"></div>
-    <button onclick="camConfirm()" style="margin-top:16px;width:100%;padding:12px;border-radius:10px;background:linear-gradient(135deg,#1a4fa0,#00c6b8);color:#fff;font-size:14px;font-weight:700;border:none;cursor:pointer;display:none" id="camConfirmBtn">
+    <button onclick="camConfirm()" style="margin-top:16px;width:100%;padding:12px;border-radius:10px;background:var(--teal);color:#000;font-size:14px;font-weight:700;border:none;cursor:pointer;display:none" id="camConfirmBtn">
       ✓ Usar fotos (<span id="camConfirmCount">0</span>)
     </button>
   </div>
@@ -1706,7 +1851,7 @@ function camCapture(){
     el('camConfirmBtn').style.display='block';
     // flash effect
     const f=document.createElement('div');
-    f.style.cssText='position:fixed;inset:0;background:#fff;opacity:.6;z-index:400;pointer-events:none';
+    f.style.cssText='position:fixed;inset:0;background:var(--card2);opacity:.6;z-index:400;pointer-events:none';
     document.body.appendChild(f);
     setTimeout(()=>f.remove(),120);
   },'image/jpeg',0.92);
