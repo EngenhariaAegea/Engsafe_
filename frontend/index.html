@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
 <title>EngSafe — Gestão SST</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
@@ -21,7 +22,7 @@
     </section>
     <div class="auth-card">
       <div class="auth-body">
-      <img class="auth-mobile-logo" src="./assets/images/03-auth-mobile-logo.png" alt="EngSafe">
+      <img class="auth-mobile-logo" src="./assets/images/01-auth-logo-white.png" alt="EngSafe">
       <div id="auth-forms">
         <div class="auth-tabs"><button class="auth-tab active" id="tab-login" onclick="showAuthTab('login')">Entrar</button><button class="auth-tab" id="tab-signup" onclick="showAuthTab('signup')">Solicitar acesso</button></div>
         <div id="auth-message" class="auth-msg"></div>
@@ -39,8 +40,14 @@
           <div class="auth-field"><label>Crie uma senha</label><input id="signup-password" type="password" required minlength="8" autocomplete="new-password"></div>
           <button class="btn-primary auth-submit" id="signup-btn" type="submit">Enviar solicitação</button>
         </form>
+        <form id="recovery-form" onsubmit="definirNovaSenha(event)" style="display:none">
+          <div class="auth-kicker">Recuperação de acesso</div><div class="auth-title">Nova senha</div><div class="auth-sub">Crie uma nova senha para entrar no EngSafe.</div>
+          <div class="auth-field"><label>Nova senha</label><input id="recovery-password" type="password" required minlength="8" autocomplete="new-password"></div>
+          <div class="auth-field"><label>Confirme a nova senha</label><input id="recovery-password2" type="password" required minlength="8" autocomplete="new-password"></div>
+          <button class="btn-primary auth-submit" id="recovery-btn" type="submit">Salvar nova senha</button>
+        </form>
       </div>
-      <div id="auth-pending" class="auth-pending" style="display:none"><div class="auth-pending-icon">⌛</div><div class="auth-title" id="pending-title">Aguardando aprovação</div><div class="auth-sub" id="pending-text">Sua solicitação foi recebida. A administradora precisa liberar seu acesso.</div><button class="btn-sec" onclick="logoutEngsafe()">Sair</button></div>
+      <div id="auth-pending" class="auth-pending" style="display:none"><div class="auth-pending-icon">⌛</div><div class="auth-title" id="pending-title">Aguardando aprovação</div><div class="auth-sub" id="pending-text">Sua solicitação foi recebida. A administradora precisa liberar seu acesso.</div><div style="display:flex;gap:8px;justify-content:center;margin-top:12px"><button class="btn-primary" id="pending-check-btn" onclick="verificarAprovacao()">Verificar novamente</button><button class="btn-sec" onclick="logoutEngsafe()">Sair</button></div></div>
       </div>
     </div>
   </div>
@@ -110,7 +117,7 @@
   <!-- TOPBAR -->
   <div class="topbar">
     <div class="topbar-left">
-      <button id="mobMenuBtn" onclick="openMobMenu()" style="display:none;background:none;border:none;cursor:pointer;padding:6px;color:var(--navy);margin-right:4px">
+      <button id="mobMenuBtn" onclick="openMobMenu()" style="display:none;background:none;border:none;cursor:pointer;padding:6px;color:var(--text);margin-right:4px">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="22" height="22"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
       <div class="search-wrap">
@@ -141,9 +148,9 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
     Ocorrências
   </a>
-  <a data-page="nova" style="color:#00c6b8">
-    <div style="width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#1a4fa0,#00c6b8);display:flex;align-items:center;justify-content:center;margin-bottom:2px;box-shadow:0 3px 12px rgba(0,198,184,.4)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+  <a data-page="nova" data-perm="manage" class="nav-nova">
+    <div class="nav-nova-ic">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     </div>
     Nova
   </a>
@@ -161,9 +168,18 @@
 
   <!-- DASHBOARD -->
   <div class="page active" id="page-dashboard">
-    <div class="page-eyebrow">Painel Executivo</div>
-    <div class="page-title">Dashboard EngSafe</div>
-    <div class="page-sub">Visão geral de ocorrências, criticidade e desempenho de SST.</div>
+    <section class="hero">
+      <div class="hero-brand">ENGSAFE</div>
+      <h1 class="hero-title">Olá, <span id="hero-name">Usuário</span></h1>
+      <div class="hero-sub"><span id="hero-role">Perfil</span> · Segurança do Trabalho</div>
+    </section>
+    <nav class="quick" aria-label="Atalhos">
+      <button class="quick-item primary" data-perm="manage" onclick="goPage('nova')"><span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Nova ocorrência</button>
+      <button class="quick-item" data-perm="manage" onclick="goPage('novaAtiv')"><span><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>Nova atividade</button>
+      <button class="quick-item" onclick="goPage('ocorrencias')"><span><svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg></span>Ocorrências</button>
+      <button class="quick-item" onclick="goPage('relatorios')"><span><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span>Relatórios</button>
+    </nav>
+    <div class="section-label">INDICADORES</div>
     <div class="kpis" id="dash-kpis"></div>
     <div class="grid2">
       <div class="card"><div class="card-title">Distribuição por empresa</div><div class="card-sub">Ocorrências por contratada</div><div class="chart-wrap"><canvas id="chartEmpresa"></canvas></div></div>
@@ -194,7 +210,7 @@
     </div>
     <div class="filters">
       <div style="position:relative;flex:1;min-width:200px">
-        <svg style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#94a3b8;width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input class="filter-search" id="occSearch" placeholder="Buscar por título, empresa, técnico..." oninput="renderOcorrencias()">
       </div>
       <select class="filter-select" id="fCrit" onchange="renderOcorrencias()">
@@ -237,8 +253,8 @@
         <button class="btn-sec" data-perm="manage" onclick="abrirEnvioRelatorio('ocorrencias')">✉ Enviar por e-mail</button>
       </div>
     </div>
-    <div id="occ-error" style="display:none;padding:12px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:9px;color:#dc2626;font-size:13px;margin-bottom:14px"></div>
-    <div class="tbl-wrap"><table>
+    <div id="occ-error" style="display:none;padding:12px 16px;background:var(--red-soft);border:1px solid var(--red);border-radius:12px;color:var(--red);font-size:13px;margin-bottom:14px"></div>
+    <div class="tbl-wrap tbl-cards"><table>
       <thead><tr>
         <th>Título</th><th>Empresa</th><th>Técnico</th><th>Encarregado</th><th>Fiscal</th>
         <th>Criticidade</th><th>Status</th><th>Prazo</th><th></th>
@@ -323,7 +339,7 @@
     </div>
     <div class="filters">
       <div style="position:relative;flex:1;min-width:200px">
-        <svg style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#94a3b8;width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input class="filter-search" id="ativSearch" placeholder="Buscar por título, empresa, responsável..." oninput="renderAtividades()">
       </div>
       <select class="filter-select" id="fTipo" onchange="renderAtividades()">
@@ -415,7 +431,6 @@
       <tbody id="rel-tbody"></tbody>
     </table></div>
   </div>
-</div>
 
   <!-- EMPRESAS -->
   <div class="page" id="page-empresas">
@@ -433,7 +448,7 @@
         </button>
         <div>
           <div class="page-eyebrow" style="margin-bottom:2px">Ocorrências da empresa</div>
-          <h2 id="emp-detail-name" style="font-size:22px;font-weight:800;color:var(--navy)"></h2>
+          <h2 id="emp-detail-name" style="font-size:22px;font-weight:800;color:var(--text)"></h2>
         </div>
       </div>
       <div class="tbl-wrap"><table>
@@ -465,7 +480,7 @@
         <option value="">Todas</option><option value="true">Ativas</option><option value="false">Inativas</option>
       </select>
     </div>
-    <div id="contratada-error" style="display:none;padding:12px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:9px;color:#dc2626;font-size:13px;margin-bottom:14px"></div>
+    <div id="contratada-error" style="display:none;padding:12px 16px;background:var(--red-soft);border:1px solid var(--red);border-radius:12px;color:var(--red);font-size:13px;margin-bottom:14px"></div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>Contratada</th><th>CNPJ</th><th>Responsável</th><th>Contato</th><th>Autoridades</th><th>Status</th><th></th></tr></thead>
       <tbody id="contratada-tbody"></tbody>
@@ -490,9 +505,11 @@
         <button class="btn-sec" onclick="loadAcessos()">Atualizar</button>
       </div>
     </div>
-    <div id="access-summary" style="font-size:12px;color:#64748b;margin-bottom:10px"></div>
+    <div id="access-summary" style="font-size:12px;color:var(--muted);margin-bottom:10px"></div>
     <div class="access-grid" id="access-list"></div>
   </div>
+
+</div>
 
 <!-- MODAL DETALHE -->
 <div class="overlay" id="overlay" onclick="if(event.target===this)closeModal()">
