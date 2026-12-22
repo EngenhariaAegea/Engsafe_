@@ -180,7 +180,7 @@ async function iniciarSessao(){
   }catch(e){saveSession(null);AUTH_USER=null;AUTH_PROFILE=null;showAuthMessage(e.message);}
 }
 async function verificarAprovacao(){const btn=el('pending-check-btn');if(btn){btn.disabled=true;btn.textContent='Verificando...';}await iniciarSessao();if(btn){btn.disabled=false;btn.textContent='Verificar novamente';}}
-function aplicarPerfil(){document.body.classList.remove('access-leitor','access-colaborador','access-admin','access-manager','no-access-manager');document.body.classList.add(`access-${AUTH_PROFILE.perfil}`,canManageAccess()?'access-manager':'no-access-manager');const nome=AUTH_PROFILE.nome||AUTH_USER?.email||'Usuário';el('user-name').textContent=nome;el('sidebar-user-name').textContent=nome;el('user-role').textContent={leitor:'Leitor',colaborador:'Colaborador',admin:'Administrador'}[AUTH_PROFILE.perfil]||AUTH_PROFILE.perfil;el('hero-name').textContent=nome.trim().split(/\s+/)[0];el('hero-role').textContent=el('user-role').textContent;el('user-avatar').textContent=nome.trim().charAt(0).toUpperCase();}
+function aplicarPerfil(){document.body.classList.remove('access-leitor','access-colaborador','access-admin','access-manager','no-access-manager');document.body.classList.add(`access-${AUTH_PROFILE.perfil}`,canManageAccess()?'access-manager':'no-access-manager');const nome=AUTH_PROFILE.nome||AUTH_USER?.email||'Usuário';el('user-name').textContent=nome;el('sidebar-user-name').textContent=nome;el('user-role').textContent={leitor:'Leitor',colaborador:'Colaborador',admin:'Administrador'}[AUTH_PROFILE.perfil]||AUTH_PROFILE.perfil;el('hero-name').textContent=nome.trim().split(/[\s._@]+/)[0].replace(/^./,c=>c.toUpperCase());el('hero-role').textContent=el('user-role').textContent;el('user-avatar').textContent=nome.trim().charAt(0).toUpperCase();}
 async function bootAuth(){
   const p=authParamsFromUrl();
   if(p.error||p.error_code){
@@ -434,13 +434,20 @@ function renderDashboard(){
   const pAb=total?Math.round(abertas/total*100):0;
   const pCo=total?Math.round(concluidas/total*100):0;
   const pCr=total?Math.round(criticas/total*100):0;
+  const media=oc.filter(r=>r.criticidade==='media').length,baixa=oc.filter(r=>r.criticidade==='baixa').length;
+  const pc=n=>(total?Math.round(n/total*100):0)+'% do total';
   el('dash-kpis').innerHTML=`
-    ${kpiCard('Total de ocorrências',total,'','',true,new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'}))}
-    ${kpiCard('Em aberto',abertas,'','','',pAb+'% do total',pAb,abertas>3?'danger':abertas>1?'warn':'')}
-    ${kpiCard('Concluídas',concluidas,'','','',pCo+'% de resolução',pCo)}
-    ${kpiCard('Criticidade alta',criticas,'','','',pCr+'% do total',pCr)}
-    ${kpiCard('Vencidas',vencidas,'','','',vencidas?'Atenção imediata':'Sem atrasos',vencidas?Math.min(100,vencidas*20):0,vencidas?'warn':'')}
-    ${kpiCard('Taxa de resolução',taxa+'%','','','',(concluidas+fechadas)+' de '+total+' encerradas',taxa,taxa>=80?'success':taxa>=50?'warn':'danger')}
+    ${kpiCard('Total de ocorrências',total,'','',false,'Registradas no sistema')}
+    ${kpiCard('Em aberto',abertas,'','',false,pAb+'% do total')}
+    ${kpiCard('Criticidade alta',criticas,'','',false,pCr+'% do total')}
+    ${kpiCard('Taxa de resolução',taxa+'%','','',false,(concluidas+fechadas)+' de '+total+' encerradas')}
+  `;
+  el('dash-minis').innerHTML=`
+    ${miniCard('Concluídas',concluidas,pCo+'% do total','#16E0C9')}
+    ${miniCard('Fechadas',fechadas,pc(fechadas),'#A9B6FF')}
+    ${miniCard('Criticidade média',media,pc(media),'#FFC53D')}
+    ${miniCard('Criticidade baixa',baixa,pc(baixa),'#4DB8FF')}
+    ${miniCard('Vencidas',vencidas,vencidas?'Prazo ultrapassado':'Sem atrasos','#FF5C7A',vencidas>0)}
   `;
 
   const byEmp = groupBy(oc,'empresa');
@@ -449,7 +456,7 @@ function renderDashboard(){
 
   // Criticidade
   const byCrit={'Alta':criticas,'Média':oc.filter(r=>r.criticidade==='media').length,'Baixa':oc.filter(r=>r.criticidade==='baixa').length};
-  mkChart('chartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF7A85','#FFB547','#16E0C9']);
+  mkChart('chartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF5C7A','#FFC53D','#4DB8FF']);
 
   // Mensal
   const byMes={};
@@ -466,20 +473,20 @@ function renderDashboard(){
   mkChart('chartStatus','doughnut',Object.keys(bySt),Object.values(bySt),['#4D6BFF','#16E0C9','#A7B0C0']);
 
   // Recentes
-  const rec=oc.filter(r=>r.status==='aberta').slice(0,5);
+  const rec=oc.filter(r=>r.status==='aberta').sort((x,y)=>(x.prazo||'9999').localeCompare(y.prazo||'9999')).slice(0,6);
   el('dash-recentes').innerHTML = rec.length
-    ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr>${['Título','Empresa','Criticidade','Prazo'].map(h=>`<th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">${h}</th>`).join('')}</tr></thead>
-        <tbody>${rec.map(r=>`<tr style="cursor:pointer" onclick="verOcorrencia('${r.id}')">
-          <td style="padding:10px;border-bottom:1px solid var(--line)">${r.titulo.slice(0,50)}${r.titulo.length>50?'…':''}</td>
-          <td style="padding:10px;border-bottom:1px solid var(--line)">${r.empresa||'—'}</td>
-          <td style="padding:10px;border-bottom:1px solid var(--line)">${badge('crit',r.criticidade)}</td>
-          <td style="padding:10px;border-bottom:1px solid var(--line);${isVencida(r)?'color:var(--red);font-weight:700':''}">${fmt(r.prazo)}</td>
-        </tr>`).join('')}</tbody>
-      </table>`
-    : `<div style="text-align:center;padding:30px;color:var(--muted);font-size:13.5px">Nenhuma ocorrência aberta 🎉</div>`;
+    ? `<div class="lista">${rec.map(r=>`<button type="button" class="linha" onclick="verOcorrencia('${r.id}')">
+        <span class="chip">${escapeHtml({alta:'Alta',media:'Média',baixa:'Baixa'}[r.criticidade]||'—')}</span>
+        <span class="txt"><div class="tit">${escapeHtml(r.titulo)}</div><div class="emp">${escapeHtml(r.empresa||'—')}</div></span>
+        <span class="data">${r.prazo?'Prazo':'Sem prazo'}</span>
+        <span class="chip prazo ${isVencida(r)?'venc':''}">${isVencida(r)?'Vencida · ':''}${fmt(r.prazo)}</span>
+      </button>`).join('')}</div>`
+    : `<div style="text-align:center;padding:30px;color:var(--muted);font-size:13.5px">Nenhuma ocorrência aberta.</div>`;
 }
 
+function miniCard(label,val,hint,cor,alerta=false){
+  return `<div class="mini ${alerta?'alerta':''}" style="--c:${cor}"><b>${val}</b><span>${label}</span><small>${hint}</small></div>`;
+}
 function kpiCard(label,val,_ic,_col,hl=false,hint='',pct=-1,variant=''){
   const cls=hl?'hl':(variant||'');
   const bar=pct>=0?`<div class="kpi-bar"><div class="kpi-bar-fill" style="width:${Math.min(100,Math.round(pct))}%"></div></div>`:'';
@@ -499,10 +506,12 @@ function mkChart(id,type,labels,data,colors,dir){
   const isH=dir==='horizontal',isD=type==='doughnut',isL=type==='line',isB=type==='bar';
   const BF={family:"'Inter',system-ui,sans-serif",size:11,weight:'500'};
   let bg,bc,bw=0;
-  if(isD){bg=colors||['#16E0C9','#4D6BFF','#FFB547','#A7B0C0'];bc='#0D1118';bw=3;}
+  if(isD){bg=colors||['#16E0C9','#4D6BFF','#FFB547','#A7B0C0'];bc='#0A0D18';bw=3;}
   else if(isL){const g=ctx.createLinearGradient(0,0,0,230);g.addColorStop(0,'rgba(22,224,201,.28)');g.addColorStop(1,'rgba(22,224,201,0)');bg=g;bc='#16E0C9';bw=2.5;}
-  else{bg='#16E0C9';bc='#16E0C9';}
-  charts[id]=new Chart(ctx,{type,data:{labels,datasets:[{data,backgroundColor:bg,borderColor:bc,borderWidth:bw,borderRadius:isB?8:0,maxBarThickness:26,borderSkipped:false,tension:.42,fill:isL,pointRadius:isL?3:0,pointHoverRadius:isL?5:0,pointBackgroundColor:'#000',pointBorderColor:'#16E0C9',pointBorderWidth:2,hoverOffset:isD?8:0,cutout:isD?'66%':undefined}]},
+  else{bg=c=>{const s=c.chart.scales?.[isH?'x':'y'];if(!s||!c.raw)return '#16E0C9';const p0=s.getPixelForValue(0),p1=s.getPixelForValue(c.raw);if(!Number.isFinite(p0)||!Number.isFinite(p1))return '#16E0C9';const g=isH?ctx.createLinearGradient(p0,0,p1,0):ctx.createLinearGradient(0,p0,0,p1);g.addColorStop(0,'#2A4DF0');g.addColorStop(1,'#16E0C9');return g;};}
+  // Total no centro da rosca, como no ObraCheck
+  const centro={id:'centro',afterDraw(ch){if(!isD)return;const a=ch.chartArea,x=(a.left+a.right)/2,y=(a.top+a.bottom)/2;ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.font="900 30px 'Inter',system-ui,sans-serif";ctx.fillText(data.reduce((m,n)=>m+n,0),x,y-9);ctx.fillStyle='#A7B0C0';ctx.font="500 13px 'Inter',system-ui,sans-serif";ctx.fillText('Total',x,y+17);ctx.restore();}};
+  charts[id]=new Chart(ctx,{type,plugins:[centro],data:{labels,datasets:[{data,backgroundColor:bg,borderColor:bc,borderWidth:bw,borderRadius:isB?6:0,maxBarThickness:22,borderSkipped:false,tension:.42,fill:isL,pointRadius:isL?3:0,pointHoverRadius:isL?5:0,pointBackgroundColor:'#000',pointBorderColor:'#16E0C9',pointBorderWidth:2,hoverOffset:isD?8:0,cutout:isD?'66%':undefined}]},
   options:{maintainAspectRatio:false,indexAxis:isH?'y':'x',animation:{duration:500,easing:'easeInOutQuart'},
   plugins:{
     legend:{display:isD,position:'bottom',labels:{font:{...BF,size:12},padding:16,color:'#D6DEEA',usePointStyle:true,pointStyle:'circle',boxWidth:10}},
@@ -1090,7 +1099,7 @@ function renderRelatorio(){
   mkChart('rChartEmp','bar',Object.keys(byEmp),Object.values(byEmp).map(v=>v.length),Object.values(byEmp).map((_,i)=>colorArr(i)),'horizontal');
 
   const byCrit={'Alta':criticas,'Média':arr.filter(r=>r.criticidade==='media').length,'Baixa':arr.filter(r=>r.criticidade==='baixa').length};
-  mkChart('rChartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF7A85','#FFB547','#16E0C9']);
+  mkChart('rChartCrit','doughnut',Object.keys(byCrit),Object.values(byCrit),['#FF5C7A','#FFC53D','#4DB8FF']);
 
   el('rel-tbody').innerHTML=arr.length
     ? arr.map(r=>`<tr>
@@ -1499,7 +1508,7 @@ function renderEmpresas(){
     const concl=rows.filter(r=>r.status==='concluida'||r.status==='fechada').length;
     const taxa=rows.length?Math.round(concl/rows.length*100):0;
     const c=COLORS_EMP[i%COLORS_EMP.length];
-    return `<div onclick="openEmpDetail('${emp.replace(/'/g,"\'")}',${i})" style="background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;cursor:pointer;transition:transform .15s,box-shadow .15s" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 0 0 1px var(--teal)'" onmouseout="this.style.transform='';this.style.boxShadow=''">
+    return `<div class="emp-card" onclick="openEmpDetail('${emp.replace(/'/g,"\'")}',${i})" style="background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;cursor:pointer;transition:transform .15s,box-shadow .15s" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 0 0 1px var(--teal)'" onmouseout="this.style.transform='';this.style.boxShadow=''">
       <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:12px">${emp}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px">
         <div style="text-align:center;padding:8px;background:var(--card2);border-radius:8px">
@@ -1919,6 +1928,15 @@ goPage=function(p){
   syncBottomNav(p);
   if(isMobile()) closeMobMenu();
 };
+
+// ── MENU LATERAL: recolher/expandir ──
+function setSidebar(mini){document.body.classList.toggle('sb-mini',mini);el('sbToggle')?.setAttribute('aria-expanded',String(!mini));}
+function toggleSidebar(){
+  const mini=!document.body.classList.contains('sb-mini');setSidebar(mini);
+  try{localStorage.setItem('engsafe.menu.mini',mini?'1':'0');}catch(e){}
+}
+document.querySelectorAll('.sidebar .sb-item[data-page]').forEach(a=>{a.title=a.textContent.trim();});
+{let salvo=null;try{salvo=localStorage.getItem('engsafe.menu.mini');}catch(e){}setSidebar(salvo===null?window.innerWidth<1100:salvo==='1');}
 
 // ── BOOT ──
 el('topDate').textContent='Ref: '+new Date().toLocaleDateString('pt-BR');
