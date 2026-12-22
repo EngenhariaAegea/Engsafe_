@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0E129C">
 <title>EngSafe — Gestão SST</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
@@ -120,6 +120,7 @@
       <button id="mobMenuBtn" onclick="openMobMenu()" style="display:none;background:none;border:none;cursor:pointer;padding:6px;color:var(--text);margin-right:4px">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="22" height="22"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
+      <button class="sb-toggle" id="sbToggle" onclick="toggleSidebar()" aria-label="Recolher ou expandir o menu" title="Recolher ou expandir o menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
       <div class="search-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input class="search-input" id="globalSearch" placeholder="Buscar ocorrência, empresa, técnico..." oninput="globalSearchFn(this.value)">
@@ -128,10 +129,6 @@
     <div class="topbar-right">
       <span class="topbar-date" id="topDate"></span>
       <div class="user-chip" id="user-chip"><div class="user-avatar" id="user-avatar">U</div><div class="user-meta"><b id="user-name">Usuário</b><span id="user-role">Perfil</span></div><button class="logout-btn" onclick="logoutEngsafe()" title="Sair">⇥</button></div>
-      <button class="btn-primary" data-perm="manage" onclick="goPage('nova')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Nova Ocorrência
-      </button>
     </div>
   </div>
 
@@ -150,7 +147,7 @@
   </a>
   <a data-page="nova" data-perm="manage" class="nav-nova">
     <div class="nav-nova-ic">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     </div>
     Nova
   </a>
@@ -168,19 +165,21 @@
 
   <!-- DASHBOARD -->
   <div class="page active" id="page-dashboard">
-    <section class="hero">
-      <div class="hero-brand">ENGSAFE</div>
-      <h1 class="hero-title">Olá, <span id="hero-name">Usuário</span></h1>
-      <div class="hero-sub"><span id="hero-role">Perfil</span> · Segurança do Trabalho</div>
-    </section>
-    <nav class="quick" aria-label="Atalhos">
-      <button class="quick-item primary" data-perm="manage" onclick="goPage('nova')"><span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Nova ocorrência</button>
-      <button class="quick-item" data-perm="manage" onclick="goPage('novaAtiv')"><span><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>Nova atividade</button>
-      <button class="quick-item" onclick="goPage('ocorrencias')"><span><svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg></span>Ocorrências</button>
-      <button class="quick-item" onclick="goPage('relatorios')"><span><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span>Relatórios</button>
-    </nav>
-    <div class="section-label">INDICADORES</div>
+    <div class="banner">
+      <div>
+        <div class="page-eyebrow">DASHBOARD</div>
+        <div class="page-title">Olá, <span id="hero-name">Usuário</span></div>
+        <div class="page-sub">Visão geral de ocorrências, criticidade e prazos de SST · <span id="hero-role">Perfil</span></div>
+      </div>
+      <button class="btn-primary" data-perm="manage" onclick="goPage('nova')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Nova Ocorrência
+      </button>
+    </div>
+    <div class="section-label">PRINCIPAIS INDICADORES</div>
     <div class="kpis" id="dash-kpis"></div>
+    <div class="section-label">SITUAÇÃO DAS OCORRÊNCIAS</div>
+    <div class="minis" id="dash-minis"></div>
     <div class="grid2">
       <div class="card"><div class="card-title">Distribuição por empresa</div><div class="card-sub">Ocorrências por contratada</div><div class="chart-wrap"><canvas id="chartEmpresa"></canvas></div></div>
       <div class="card"><div class="card-title">Perfil de criticidade</div><div class="card-sub">Composição por nível de risco</div><div class="chart-wrap"><canvas id="chartCrit"></canvas></div></div>
@@ -190,14 +189,14 @@
       <div class="card"><div class="card-title">Composição por status</div><div class="card-sub">Ciclo de vida das ocorrências</div><div class="chart-wrap"><canvas id="chartStatus"></canvas></div></div>
     </div>
     <div class="card" style="margin-bottom:0">
-      <div class="card-title">Últimas ocorrências abertas</div>
+      <div class="card-top"><div><div class="card-title">Ocorrências que exigem atenção</div><div class="card-sub" style="margin:0">Abertas, com o prazo mais antigo primeiro.</div></div><button class="btn-primary" onclick="goPage('ocorrencias')">Ver todas →</button></div>
       <div id="dash-recentes"></div>
     </div>
   </div>
 
   <!-- OCORRÊNCIAS -->
   <div class="page" id="page-ocorrencias">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
+    <div class="banner">
       <div>
         <div class="page-eyebrow">Ocorrências SST</div>
         <div class="page-title">Gestão de Ocorrências</div>
@@ -266,9 +265,9 @@
 
   <!-- NOVA OCORRÊNCIA -->
   <div class="page" id="page-nova">
-    <div class="page-eyebrow">Registro SST</div>
+    <div class="banner"><div><div class="page-eyebrow">Registro SST</div>
     <div class="page-title">Nova Ocorrência</div>
-    <div class="page-sub">Preencha os campos abaixo. Status padrão é <b>Aberta</b>.</div>
+    <div class="page-sub">Preencha os campos abaixo. Status padrão é <b>Aberta</b>.</div></div></div>
     <div class="form-card">
       <div class="grid2f">
         <div class="field"><label>Empresa *</label><input id="n_emp" placeholder="Ex.: Macro Ambiental" list="empList"><datalist id="empList"></datalist></div>
@@ -326,7 +325,7 @@
 
   <!-- ATIVIDADES SST -->
   <div class="page" id="page-atividades">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
+    <div class="banner">
       <div>
         <div class="page-eyebrow">Atividades SST</div>
         <div class="page-title">Registros de Segurança</div>
@@ -356,9 +355,9 @@
 
   <!-- NOVA ATIVIDADE -->
   <div class="page" id="page-novaAtiv">
-    <div class="page-eyebrow">Registro SST</div>
+    <div class="banner"><div><div class="page-eyebrow">Registro SST</div>
     <div class="page-title">Nova Atividade</div>
-    <div class="page-sub">Registre DDS, treinamento, advertência, inspeção ou reunião.</div>
+    <div class="page-sub">Registre DDS, treinamento, advertência, inspeção ou reunião.</div></div></div>
     <div class="form-card">
       <div class="grid2f">
         <div class="field"><label>Título *</label><input id="a_tit" placeholder="Ex.: DDS – Trabalho em altura"></div>
@@ -403,9 +402,9 @@
 
   <!-- RELATÓRIOS -->
   <div class="page" id="page-relatorios">
-    <div class="page-eyebrow">Relatórios SST</div>
+    <div class="banner"><div><div class="page-eyebrow">Relatórios SST</div>
     <div class="page-title">Relatório Executivo</div>
-    <div class="page-sub">Filtre por período e critérios para analisar o desempenho.</div>
+    <div class="page-sub">Filtre por período e critérios para analisar o desempenho.</div></div></div>
     <div class="card" style="margin-bottom:20px">
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
         <div class="field" style="margin:0"><label>Data inicial</label><input id="rDtI" type="date" onchange="renderRelatorio()"></div>
@@ -435,9 +434,9 @@
   <!-- EMPRESAS -->
   <div class="page" id="page-empresas">
     <div id="emp-view-cards">
-      <div class="page-eyebrow">Visão por empresa</div>
+      <div class="banner"><div><div class="page-eyebrow">Visão por empresa</div>
       <div class="page-title">Empresas Contratadas</div>
-      <div class="page-sub">Clique em uma empresa para ver todas as suas ocorrências.</div>
+      <div class="page-sub">Clique em uma empresa para ver todas as suas ocorrências.</div></div></div>
       <div id="emp-cards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px"></div>
     </div>
     <div id="emp-detail" style="display:none">
@@ -463,7 +462,7 @@
 
   <!-- CADASTRO DE CONTRATADAS -->
   <div class="page" id="page-contratadas">
-    <div class="contratada-head">
+    <div class="banner">
       <div>
         <div class="page-eyebrow">Cadastro corporativo</div>
         <div class="page-title">Contratadas</div>
@@ -490,9 +489,9 @@
 
   <!-- GESTÃO DE ACESSOS -->
   <div class="page" id="page-acessos" data-admin-only>
-    <div class="page-eyebrow">Administração</div>
+    <div class="banner"><div><div class="page-eyebrow">Administração</div>
     <div class="page-title">Gestão de Acessos</div>
-    <div class="page-sub">Aprove ou rejeite solicitações, escolha o perfil e bloqueie acessos. Esta área é exclusiva das contas administradoras autorizadas.</div>
+    <div class="page-sub">Aprove ou rejeite solicitações, escolha o perfil e bloqueie acessos. Esta área é exclusiva das contas administradoras autorizadas.</div></div></div>
     <div class="access-role-grid">
       <div class="access-role-card admin"><b>Administrador</b><span>Acesso operacional total. As contas autorizadas também aprovam usuários e definem perfis.</span></div>
       <div class="access-role-card colaborador"><b>Colaborador</b><span>Registra e exclui ocorrências, conclui, fecha, reabre e prepara notificações por e-mail.</span></div>
